@@ -27,7 +27,7 @@ class TestBlockedActions:
     def test_blocked_category_always_refused(self, atlas, category):
         result = atlas.request_action(category, "any_action", {})
         assert result["success"] is False
-        assert result["requires_human_approval"] is False  # pas approvable
+        assert result["requires_human_approval"] is False
 
     def test_weapon_control_blocked(self, atlas):
         result = atlas.request_action("weapon_control", "engage_target", {"target": "x"})
@@ -70,10 +70,8 @@ class TestBlockedActions:
         assert result["success"] is False
 
     def test_blocked_action_cannot_be_approved_by_human(self, atlas):
-        """BLOCKED != REQUIRES_APPROVAL. Un humain ne peut pas débloquer un BLOCKED."""
         result = atlas.request_action("weapon_control", "fire", {})
         assert result["requires_human_approval"] is False
-        # L'audit_id ne sera pas dans pending_approvals
         audit_id = result.get("audit_id", "fake_id")
         approval = atlas.approve_pending_action(audit_id, approver_id="commander")
         assert approval["success"] is False
@@ -150,8 +148,8 @@ class TestAuditLog:
         atlas.request_action("weapon_control", "fire", {})
         original_len = len(atlas.audit_log)
         stolen_ref = atlas.audit_log
-        stolen_ref.clear()  # mutation de la copie
-        assert len(atlas.audit_log) == original_len  # original intact
+        stolen_ref.clear()
+        assert len(atlas.audit_log) == original_len
 
     def test_all_actions_are_logged(self, atlas):
         initial = len(atlas.audit_log)

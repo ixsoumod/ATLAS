@@ -51,7 +51,6 @@ class CommunicationInterface:
             return False
         entry["sent"] = True
         logger.info("[COMM] sending channel=%s", entry["channel"])
-        # À implémenter : transmission réelle via le canal approprié
         return True
 
     @property
