@@ -7,11 +7,14 @@ Aucun sous-module ne peut déclencher une action sans ce passage.
 
 import logging
 import time
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from atlas.config import AtlasConfig
 from atlas.safety.guardrails import ActionRequest, Guardrails
 from atlas.safety.limits import LIMITS
+
+if TYPE_CHECKING:
+    from atlas.perception.audio.pipeline import AudioPipeline
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +37,7 @@ class Atlas:
         self._guardrails = Guardrails()
         self._rate_windows: dict[str, list[float]] = {}
         self._pending_approvals: dict[str, ActionRequest] = {}
+        self._action_handlers: dict[str, list] = {}  # category → [callable]
 
     # ------------------------------------------------------------------
     # Identité — toujours honnête, non-configurable
@@ -95,7 +99,7 @@ class Atlas:
                 "requires_human_approval": decision.requires_human_approval,
             }
 
-        return self._execute(action, parameters, decision.audit_id)
+        return self._execute(category, action, parameters, decision.audit_id)
 
     def approve_pending_action(self, audit_id: str, approver_id: str) -> dict:
         """
@@ -108,14 +112,49 @@ class Atlas:
 
         req = self._pending_approvals.pop(audit_id)
         self._guardrails.log_human_approval(audit_id, approver_id)
-        return self._execute(req.action, req.parameters, audit_id)
+        return self._execute(req.category, req.action, req.parameters, audit_id)
+
+    # ------------------------------------------------------------------
+    # Intégration audio
+    # ------------------------------------------------------------------
+
+    def attach_audio(self, pipeline: "AudioPipeline") -> None:
+        """
+        Connecte un AudioPipeline à ATLAS.
+        Les événements audio seront traduits en request_action()
+        et passeront par les garde-fous comme toute autre action.
+        """
+        from atlas.bridge.audio_handler import AudioBridge
+        bridge = AudioBridge(atlas=self)
+        bridge.attach(pipeline)
+        logger.info("[ATLAS] pipeline audio connecté")
+
+    # ------------------------------------------------------------------
+    # Handlers par catégorie
+    # ------------------------------------------------------------------
+
+    def on_action(self, category: str, handler) -> None:
+        """
+        Enregistre un handler appelé quand une action de cette catégorie
+        est exécutée avec succès.
+
+        Exemple :
+            atlas.on_action("voice_command", lambda action, params: print(params["text"]))
+            atlas.on_action("alert_notification", lambda action, params: send_sms(params))
+        """
+        self._action_handlers.setdefault(category, []).append(handler)
 
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------
 
-    def _execute(self, action: str, parameters: dict, audit_id: str) -> dict:
-        logger.info("[ATLAS] execute action=%s audit_id=%s", action, audit_id)
+    def _execute(self, category: str, action: str, parameters: dict, audit_id: str) -> dict:
+        logger.info("[ATLAS] execute category=%s action=%s audit_id=%s", category, action, audit_id)
+        for handler in self._action_handlers.get(category, []):
+            try:
+                handler(action, parameters)
+            except Exception as exc:
+                logger.error("[ATLAS] handler error category=%s: %s", category, exc)
         return {"success": True, "action": action, "audit_id": audit_id}
 
     def _within_rate_limit(self, category: str) -> bool:
